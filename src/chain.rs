@@ -7,7 +7,7 @@ use x509_parser::parse_x509_certificate;
 use x509_parser::prelude::FromDer;
 use x509_parser::x509::{AttributeTypeAndValue, RelativeDistinguishedName, X509Name};
 
-use crate::cert::{attribute_string, format_time, to_timestamp};
+use crate::cert::{attribute_string, format_time, key_info, signature_algorithm, to_timestamp};
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -20,6 +20,10 @@ pub struct ChainEntry {
     pub not_after_utc: Option<String>,
     pub serial: String,
     pub sha256: String,
+    pub key_type: Option<String>,
+    pub key_bits: Option<usize>,
+    pub curve: Option<String>,
+    pub signature_algorithm: Option<String>,
 }
 
 #[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -203,6 +207,10 @@ pub fn inspect_chain(
                     not_after_utc: None,
                     serial: String::new(),
                     sha256,
+                    key_type: None,
+                    key_bits: None,
+                    curve: None,
+                    signature_algorithm: None,
                 });
                 continue;
             }
@@ -221,6 +229,7 @@ pub fn inspect_chain(
         };
         let (not_before, not_after) = (time(validity.not_before), time(validity.not_after));
         let shown = |t: Option<Timestamp>| t.map(|t| format_time(t, utc)).unwrap_or_default();
+        let key = key_info(cert);
         entries.push(ChainEntry {
             subject: cert.subject().to_string(),
             issuer: cert.issuer().to_string(),
@@ -230,6 +239,10 @@ pub fn inspect_chain(
             not_after_utc: not_after.map(|t| t.to_string()),
             serial: serial_hex(cert.raw_serial()),
             sha256,
+            key_type: key.as_ref().map(|k| k.kind.to_string()),
+            key_bits: key.as_ref().and_then(|k| k.bits),
+            curve: key.and_then(|k| k.curve),
+            signature_algorithm: Some(signature_algorithm(cert)),
         });
     }
 

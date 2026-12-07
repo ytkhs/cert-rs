@@ -35,6 +35,31 @@ fn valid_two_cert_chain_has_no_problems() {
 }
 
 #[test]
+fn every_entry_reports_its_key_and_signature_algorithm() {
+    let ca = issue("Example CA", true, VALID, None);
+    let leaf = issue("www.example.com", false, VALID, Some(&ca));
+    let report = report_at(&[leaf.der(), ca.der()], now());
+    for e in &report.entries {
+        assert_eq!(
+            (
+                e.key_type.as_deref(),
+                e.key_bits,
+                e.curve.as_deref(),
+                e.signature_algorithm.as_deref()
+            ),
+            (
+                Some("EC"),
+                Some(256),
+                Some("P-256"),
+                Some("ecdsa-with-SHA256")
+            ),
+            "{}",
+            e.subject
+        );
+    }
+}
+
+#[test]
 fn three_cert_chain_including_root_has_no_problems() {
     let root = issue("Example Root", true, VALID, None);
     let inter = issue("Example Intermediate", true, VALID, Some(&root));

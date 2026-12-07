@@ -1,6 +1,7 @@
 use clap::ValueEnum;
 
 use crate::cert::CertInfo;
+use crate::chain::ChainEntry;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum Format {
@@ -35,14 +36,22 @@ fn days_left(c: &CertInfo) -> String {
 
 /// `EC P-256`, `RSA 2048`, `Ed25519`: a named curve already says the size.
 fn key_summary(c: &CertInfo) -> String {
-    let Some(kind) = c.key_type.as_deref() else {
+    format_key(c.key_type.as_deref(), c.key_bits, c.curve.as_deref())
+}
+
+fn format_key(kind: Option<&str>, bits: Option<usize>, curve: Option<&str>) -> String {
+    let Some(kind) = kind else {
         return String::new();
     };
-    match (c.curve.as_deref(), c.key_bits) {
+    match (curve, bits) {
         (Some(curve), _) => format!("{kind} {curve}"),
         (None, Some(bits)) if !kind.starts_with("Ed") => format!("{kind} {bits}"),
         _ => kind.to_string(),
     }
+}
+
+fn entry_key(e: &ChainEntry) -> String {
+    format_key(e.key_type.as_deref(), e.key_bits, e.curve.as_deref())
 }
 
 fn sans_list(c: &CertInfo) -> String {
@@ -78,6 +87,11 @@ fn render_table(certs: &[CertInfo]) -> String {
                 out.push_str(&format!("      Issuer:    {}\n", e.issuer));
                 out.push_str(&format!("      NotBefore: {}\n", e.not_before));
                 out.push_str(&format!("      NotAfter:  {}\n", e.not_after));
+                out.push_str(&format!("      Key:       {}\n", entry_key(e)));
+                out.push_str(&format!(
+                    "      SigAlg:    {}\n",
+                    e.signature_algorithm.as_deref().unwrap_or_default()
+                ));
                 out.push_str(&format!("      Serial:    {}\n", e.serial));
                 out.push_str(&format!("      SHA256:    {}\n", e.sha256));
             }
@@ -168,9 +182,10 @@ fn render_md(certs: &[CertInfo]) -> String {
                 .enumerate()
                 .map(|(i, e)| {
                     format!(
-                        "[{i}] {} (NotAfter: {})<br/>",
+                        "[{i}] {} (NotAfter: {}, Key: {})<br/>",
                         escape_md_cell(&e.subject),
-                        e.not_after
+                        e.not_after,
+                        escape_md_cell(&entry_key(e))
                     )
                 })
                 .collect();
@@ -189,7 +204,7 @@ fn render_md(certs: &[CertInfo]) -> String {
 mod tests {
     use super::*;
     use crate::cert::error_info;
-    use crate::chain::{ChainEntry, ChainProblem, ChainProblemKind};
+    use crate::chain::{ChainProblem, ChainProblemKind};
     use crate::error::ErrorKind;
 
     fn ok() -> CertInfo {
@@ -240,13 +255,23 @@ mod tests {
             not_after_utc: Some("2027-01-01T00:00:00Z".into()),
             serial: serial.into(),
             sha256: "AA:BB".into(),
+            key_type: Some("EC".into()),
+            key_bits: Some(384),
+            curve: Some("P-384".into()),
+            signature_algorithm: Some("ecdsa-with-SHA384".into()),
         }
     }
     fn chained() -> CertInfo {
         CertInfo {
             chain: Some(vec![
                 entry("CN=a.example.com", "CN=Test CA", "0A1B"),
-                entry("CN=Test CA", "CN=Test Root", "01"),
+                ChainEntry {
+                    key_type: Some("RSA".into()),
+                    key_bits: Some(4096),
+                    curve: None,
+                    signature_algorithm: Some("sha384WithRSAEncryption".into()),
+                    ..entry("CN=Test CA", "CN=Test Root", "01")
+                },
             ]),
             chain_check: Some("NG: [1] expired".into()),
             chain_problems: Some(vec![ChainProblem {
@@ -316,12 +341,16 @@ Chain:\n\
 \x20     Issuer:    CN=Test CA\n\
 \x20     NotBefore: NB\n\
 \x20     NotAfter:  NA\n\
+\x20     Key:       EC P-384\n\
+\x20     SigAlg:    ecdsa-with-SHA384\n\
 \x20     Serial:    0A1B\n\
 \x20     SHA256:    AA:BB\n\
 \x20 [1] CN=Test CA\n\
 \x20     Issuer:    CN=Test Root\n\
 \x20     NotBefore: NB\n\
 \x20     NotAfter:  NA\n\
+\x20     Key:       RSA 4096\n\
+\x20     SigAlg:    sha384WithRSAEncryption\n\
 \x20     Serial:    01\n\
 \x20     SHA256:    AA:BB\n\
 ChainCheck:   NG: [1] expired\n\n\
@@ -334,7 +363,7 @@ DomainName:   bad.example\nIP:           \nPort:         \nIssuer:       \nValid
         assert_eq!(
             render(&[chained(), err()], Format::Md),
             "DomainName | IP | Port | Issuer | Validation | Organization | NotBefore | NotAfter | DaysLeft | CN | SANs | Error | Chain | ChainCheck\n--- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | ---\n\
-a.example.com | 192.0.2.1 | 443 | Test CA | DV |  | NB | NA | 42 | a.example.com | a.example.com<br/>\\*.example.com<br/> |  | [0] CN=a.example.com (NotAfter: NA)<br/>[1] CN=Test CA (NotAfter: NA)<br/> | NG: [1] expired\n\
+a.example.com | 192.0.2.1 | 443 | Test CA | DV |  | NB | NA | 42 | a.example.com | a.example.com<br/>\\*.example.com<br/> |  | [0] CN=a.example.com (NotAfter: NA, Key: EC P-384)<br/>[1] CN=Test CA (NotAfter: NA, Key: RSA 4096)<br/> | NG: [1] expired\n\
 bad.example |  |  |  |  |  |  |  |  |  |  | boom |  | \n\n"
         );
     }
@@ -343,7 +372,7 @@ bad.example |  |  |  |  |  |  |  |  |  |  | boom |  | \n\n"
     fn json_with_chain() {
         assert_eq!(
             render(&[chained()], Format::Json),
-            r#"[{"domainName":"a.example.com","ip":"192.0.2.1","port":"443","issuer":"Test CA","validationType":"DV","commonName":"a.example.com","sans":["a.example.com","*.example.com"],"notBefore":"NB","notAfter":"NA","notBeforeUtc":"2026-01-01T00:00:00Z","notAfterUtc":"2027-01-01T00:00:00Z","daysLeft":42,"error":"","errorKind":null,"tlsVersion":null,"cipherSuite":null,"keyType":null,"keyBits":null,"curve":null,"signatureAlgorithm":null,"chain":[{"subject":"CN=a.example.com","issuer":"CN=Test CA","notBefore":"NB","notAfter":"NA","notBeforeUtc":"2026-01-01T00:00:00Z","notAfterUtc":"2027-01-01T00:00:00Z","serial":"0A1B","sha256":"AA:BB"},{"subject":"CN=Test CA","issuer":"CN=Test Root","notBefore":"NB","notAfter":"NA","notBeforeUtc":"2026-01-01T00:00:00Z","notAfterUtc":"2027-01-01T00:00:00Z","serial":"01","sha256":"AA:BB"}],"chainCheck":"NG: [1] expired","chainProblems":[{"index":1,"kind":"expired","message":"[1] expired"}]}]"#
+            r#"[{"domainName":"a.example.com","ip":"192.0.2.1","port":"443","issuer":"Test CA","validationType":"DV","commonName":"a.example.com","sans":["a.example.com","*.example.com"],"notBefore":"NB","notAfter":"NA","notBeforeUtc":"2026-01-01T00:00:00Z","notAfterUtc":"2027-01-01T00:00:00Z","daysLeft":42,"error":"","errorKind":null,"tlsVersion":null,"cipherSuite":null,"keyType":null,"keyBits":null,"curve":null,"signatureAlgorithm":null,"chain":[{"subject":"CN=a.example.com","issuer":"CN=Test CA","notBefore":"NB","notAfter":"NA","notBeforeUtc":"2026-01-01T00:00:00Z","notAfterUtc":"2027-01-01T00:00:00Z","serial":"0A1B","sha256":"AA:BB","keyType":"EC","keyBits":384,"curve":"P-384","signatureAlgorithm":"ecdsa-with-SHA384"},{"subject":"CN=Test CA","issuer":"CN=Test Root","notBefore":"NB","notAfter":"NA","notBeforeUtc":"2026-01-01T00:00:00Z","notAfterUtc":"2027-01-01T00:00:00Z","serial":"01","sha256":"AA:BB","keyType":"RSA","keyBits":4096,"curve":null,"signatureAlgorithm":"sha384WithRSAEncryption"}],"chainCheck":"NG: [1] expired","chainProblems":[{"index":1,"kind":"expired","message":"[1] expired"}]}]"#
         );
     }
 
@@ -395,7 +424,7 @@ a.example.com | 192.0.2.1 | 443 | Test CA | DV |  | NB | NA | 42 | a.example.com
         assert_eq!(
             render(&[c], Format::Md),
             "DomainName | IP | Port | Issuer | Validation | Organization | NotBefore | NotAfter | DaysLeft | CN | SANs | Error | Chain | ChainCheck\n--- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | ---\n\
-a.example.com | 192.0.2.1 | 443 | Test CA | DV |  | NB | NA | 42 | a.example.com | a.example.com<br/>\\*.example.com<br/> |  | [0] CN=\\*.example.com (NotAfter: NA)<br/> | OK\n\n"
+a.example.com | 192.0.2.1 | 443 | Test CA | DV |  | NB | NA | 42 | a.example.com | a.example.com<br/>\\*.example.com<br/> |  | [0] CN=\\*.example.com (NotAfter: NA, Key: EC P-384)<br/> | OK\n\n"
         );
     }
 
@@ -415,7 +444,7 @@ a.example.com | 192.0.2.1 | 443 | Test CA | DV |  | NB | NA | 42 | a.example.com
         assert_eq!(row.matches(" | ").count(), 13, "{row}");
         assert!(
             row.contains(
-                "[0] O=Foo\\|Bar, OU=&lt;img src=x onerror=alert(1)&gt;, CN=a\\_b \\[x\\](y) \\`c\\` \\\\ \\~d &amp; e f (NotAfter: NA)<br/>"
+                "[0] O=Foo\\|Bar, OU=&lt;img src=x onerror=alert(1)&gt;, CN=a\\_b \\[x\\](y) \\`c\\` \\\\ \\~d &amp; e f (NotAfter: NA, Key: EC P-384)<br/>"
             ),
             "{row}"
         );

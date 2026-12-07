@@ -123,16 +123,22 @@ Chain:
       Issuer:    CN=Example Intermediate CA
       NotBefore: 2026-10-01 09:00:00 +0900 JST
       NotAfter:  2027-01-01 08:59:59 +0900 JST
+      Key:       EC P-256
+      SigAlg:    ecdsa-with-SHA384
       Serial:    0A1B2C3D
       SHA256:    AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99
   [1] CN=Example Intermediate CA
       Issuer:    CN=Example Root CA
       NotBefore: 2025-01-01 09:00:00 +0900 JST
       NotAfter:  2030-01-01 08:59:59 +0900 JST
+      Key:       EC P-384
+      SigAlg:    ecdsa-with-SHA384
       Serial:    01
       SHA256:    99:88:77:66:55:44:33:22:11:00:FF:EE:DD:CC:BB:AA:99:88:77:66:55:44:33:22:11:00:FF:EE:DD:CC:BB:AA
 ChainCheck:   OK
 ```
+
+各証明書の `Key` はその証明書の鍵、`SigAlg` は発行者がその証明書に付けた署名の方式です。中間 CA の鍵の種類は `[1]` 以降の `Key` で確かめられます。サーバーが送らないルート証明書の鍵は表示されません。鍵の種類は表示するだけで、`ChainCheck` の判定には使いません。
 
 `ChainCheck` は次の 2 点を検査し、`OK` か、見つかった問題をすべて並べた `NG: ...` を表示します。
 
@@ -182,6 +188,7 @@ cert --fail example.com example.org
 | `errorKind` | エラーの種類。エラーがなければ `null`。値は下の表のとおり |
 | `chainProblems` | `--chain` のときだけ付く。チェーンの問題の配列で、問題がなければ `[]`。各要素は `index`（何番目の証明書か）、`kind`、`message` |
 | `chain[].notBeforeUtc`, `chain[].notAfterUtc` | チェーンの各証明書の有効期間（RFC 3339 の UTC） |
+| `chain[].keyType`, `chain[].keyBits`, `chain[].curve`, `chain[].signatureAlgorithm` | チェーンの各証明書の鍵と署名方式。値の形はサーバー証明書の同名の欄と同じ。解析できなかった証明書は `null` |
 | `tlsVersion` | 合意した TLS のバージョン（`TLSv1.3`、`TLSv1.2`）。接続できなかった行は `null` |
 | `cipherSuite` | 合意した暗号方式の IANA 名（例: `TLS13_AES_128_GCM_SHA256`） |
 | `keyType`, `keyBits`, `curve` | サーバー証明書の鍵の種類（`RSA`、`EC`、`Ed25519`、`Ed448`、`DSA`）と長さ。`curve` は EC のときだけ（例: `P-256`） |
