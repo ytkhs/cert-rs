@@ -178,10 +178,10 @@ pub fn cert_info(
     })
 }
 
-struct KeyInfo {
-    kind: &'static str,
-    bits: Option<usize>,
-    curve: Option<String>,
+pub(crate) struct KeyInfo {
+    pub(crate) kind: &'static str,
+    pub(crate) bits: Option<usize>,
+    pub(crate) curve: Option<String>,
 }
 
 const OID_ED25519: &str = "1.3.101.112";
@@ -207,7 +207,7 @@ fn curve(oid: &str) -> Option<(&'static str, usize)> {
     }
 }
 
-fn key_info(cert: &X509Certificate) -> Option<KeyInfo> {
+pub(crate) fn key_info(cert: &X509Certificate) -> Option<KeyInfo> {
     let spki = cert.public_key();
     let algorithm = spki.algorithm.algorithm.to_id_string();
     match algorithm.as_str() {
@@ -273,7 +273,7 @@ static OIDS: LazyLock<OidRegistry<'static>> =
     LazyLock::new(|| OidRegistry::default().with_crypto().with_x509());
 
 /// Unknown algorithms fall back to the dotted OID.
-fn signature_algorithm(cert: &X509Certificate) -> String {
+pub(crate) fn signature_algorithm(cert: &X509Certificate) -> String {
     let oid = &cert.signature_algorithm.algorithm;
     OIDS.get(oid)
         .map(|e| e.sn().to_string())
